@@ -121,9 +121,11 @@ function SdrBoard({ leads, totalLeads, onOpen, search }: { leads: any[]; totalLe
   const byStage = useMemo(() => {
     const m: Record<string, any[]> = { activate: [], in_contact: [], followup: [], scheduled: [], dismissed: [] };
     for (const l of leads) {
+      // Follow-up é só retorno combinado (followup_at). Decisor mapeado pela
+      // Receita (proprietario) não conta: quase todo lead importado já vem com ele.
       const isFollowup =
         (l.pipeline_stage === "activate" || l.pipeline_stage === "in_contact") &&
-        (!!l.followup_at || !!l.proprietario);
+        !!l.followup_at;
       if (isFollowup) m.followup.push(l);
       else (m[l.pipeline_stage] ?? m.activate).push(l);
     }
@@ -149,7 +151,7 @@ function SdrBoard({ leads, totalLeads, onOpen, search }: { leads: any[]; totalLe
       <div className="grid grid-cols-2 gap-4 md:grid-cols-5">
         <Kpi tone="primary" label="Total de leads" value={totals.total} sub="no funil do SDR" icon={Flame} />
         <Kpi label="Em contato" value={totals.in_contact} sub="sendo trabalhados" icon={MessageCircle} />
-        <Kpi label="Follow-ups" value={totals.followup} sub="decisor mapeado" icon={RotateCcw} />
+        <Kpi label="Follow-ups" value={totals.followup} sub="retorno combinado" icon={RotateCcw} />
         <Kpi label="Agendados" value={totals.scheduled} sub="prontos para o closer" icon={CalendarCheck} />
         <Kpi label="Dispensados" value={totals.dismissed} sub="arquivados" icon={XCircle} />
       </div>
