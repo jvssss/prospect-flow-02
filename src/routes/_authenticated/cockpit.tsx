@@ -16,7 +16,7 @@ import { Badge } from "@/components/ui/badge";
 import {
   Phone, PhoneOff, CalendarClock, MessageCircle, SkipForward, VoicemailIcon,
   Timer, Building2, MapPin, ArrowRight, Users2, Star, BarChart3, MapPinned, Sparkles,
-  History, Clock, Trash2, Loader2,
+  History, Clock, Trash2, Loader2, Save,
 } from "lucide-react";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -118,9 +118,18 @@ function Cockpit() {
   const { data: cities = [] } = useQuery({
     queryKey: ["cockpit-cities"],
     queryFn: async () => {
-      const { data } = await supabase.from("leads").select("cidade")
-        .in("status", ["new", "no_answer", "gatekeeper", "callback"])
-        .not("cidade", "is", null);
+      // O Supabase devolve no máximo 1000 linhas por chamada: pagina até acabar.
+      const data: { cidade: string | null }[] = [];
+      for (let de = 0; ; de += 1000) {
+        const { data: pagina, error } = await supabase.from("leads").select("cidade")
+          .in("status", ["new", "no_answer", "gatekeeper", "callback"])
+          .not("cidade", "is", null)
+          .order("id")
+          .range(de, de + 999);
+        if (error) throw error;
+        data.push(...(pagina ?? []));
+        if (!pagina || pagina.length < 1000) break;
+      }
       const map = new Map<string, number>();
       (data ?? []).forEach((r: any) => {
         const c = (r.cidade ?? "").trim();
@@ -177,10 +186,18 @@ function Cockpit() {
       //  4) resto por last_call_at asc
       const nowIso = new Date().toISOString();
       const statuses = ["new", "no_answer", "gatekeeper", "callback"];
+      // Lead com retorno, follow-up ou próximo toque da cadência no futuro
+      // não entra na fila. Sem isto ele voltava logo depois do desfecho
+      // sempre que a lista de "já tratados" da sessão zerava (troca de
+      // cidade, recarregar a página).
+      const vencido = (c: string) => `or(${c}.is.null,${c}.lte."${nowIso}")`;
+      const semAgendaFutura =
+        `and(${vencido("followup_at")},${vencido("retorno_agendado_em")},${vencido("cadencia_proximo_em")})`;
       const [followRes, callbackRes, normalRes] = await Promise.all([
         supabase.from("leads").select("*")
           .eq("cidade", city).in("status", statuses)
           .not("followup_at", "is", null)
+          .lte("followup_at", nowIso)
           .order("followup_at", { ascending: true }).limit(50),
         supabase.from("leads").select("*")
           .eq("cidade", city).in("status", statuses)
@@ -189,6 +206,7 @@ function Cockpit() {
           .order("retorno_agendado_em", { ascending: true }).limit(50),
         supabase.from("leads").select("*")
           .eq("cidade", city).in("status", statuses)
+          .or(semAgendaFutura)
           .order("last_call_at", { ascending: true, nullsFirst: true })
           .order("id", { ascending: true })
           .limit(30),
@@ -202,13 +220,13 @@ function Cockpit() {
         rows.push(r);
       }
       const priority = (l: any) => {
-        if (l.followup_at) return 0;
+        if (l.followup_at && new Date(l.followup_at).getTime() <= now) return 0;
         if (l.retorno_agendado_em && new Date(l.retorno_agendado_em).getTime() <= now) return 1;
         if (!l.last_call_at) return 2;
         return 3;
       };
       const sortKey = (l: any) => {
-        if (l.followup_at) return new Date(l.followup_at).getTime();
+        if (l.followup_at && new Date(l.followup_at).getTime() <= now) return new Date(l.followup_at).getTime();
         if (l.retorno_agendado_em) return new Date(l.retorno_agendado_em).getTime();
         if (l.last_call_at) return new Date(l.last_call_at).getTime();
         return 0;
@@ -352,11 +370,78 @@ function Cockpit() {
     fieldsRef.current = { nomePonte, returnAt, nomeDecisor, callNotes, followupAt, followupNotes };
   }, [nomePonte, returnAt, nomeDecisor, callNotes, followupAt, followupNotes]);
 
-  async function logOutcome(o: Outcome) {
+  // Trava contra clique duplo / Enter no botão ainda focado: sem ela o mesmo
+  // lead recebia dois desfechos (e dois toques de cadência) no mesmo segundo.
+  const busy = useRef(false);
+  const [saving, setSaving] = useState(false);
+  // Observação já gravada em leads.notas pelo "Salvar dados", para não
+  // duplicar o texto se o botão for clicado de novo.
+  const notasSalvas = useRef("");
+  useEffect(() => { notasSalvas.current = ""; }, [lead?.id]);
+
+  async function comTrava(fn: () => Promise<unknown>) {
+    if (busy.current) return;
+    busy.current = true;
+    setSaving(true);
+    try {
+      await fn();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Falha ao salvar");
+    } finally {
+      busy.current = false;
+      setSaving(false);
+    }
+  }
+
+  // Grava no lead tudo o que foi digitado, sem registrar ligação nem avançar a fila.
+  function salvarDados() {
+    return comTrava(async () => {
+      if (!lead) return;
+      const f = fieldsRef.current;
+      const patch: Record<string, any> = {};
+      if (f.nomePonte.trim()) patch.nome_ponte = f.nomePonte.trim();
+      if (f.nomeDecisor.trim()) patch.proprietario = f.nomeDecisor.trim();
+      if (f.returnAt) patch.retorno_agendado_em = new Date(f.returnAt).toISOString();
+      if (f.followupAt) {
+        patch.followup_at = new Date(f.followupAt).toISOString();
+        patch.followup_notes = f.followupNotes.trim() || null;
+      }
+      const obs = f.callNotes.trim();
+      if (obs && obs !== notasSalvas.current) {
+        const carimbo = new Date().toLocaleString("pt-BR", {
+          day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit",
+        });
+        const anteriores = ((lead as any).notas as string | null)?.trim();
+        patch.notas = [anteriores, `[${carimbo}] ${obs}`].filter(Boolean).join("\n");
+      }
+      if (Object.keys(patch).length === 0) {
+        toast("Nada para salvar", { description: "Preencha algum campo do lead primeiro." });
+        return;
+      }
+      const { error } = await supabase.from("leads").update(patch as any).eq("id", lead.id);
+      if (error) { toast.error(error.message); return; }
+      if (patch.notas) notasSalvas.current = obs;
+      // Atualiza só o cache do lead em foco: a fila não muda e os campos
+      // digitados continuam na tela.
+      const id = lead.id;
+      qc.setQueryData<any[]>(["cockpit-queue", city], (old) =>
+        Array.isArray(old) ? old.map((l) => (l.id === id ? { ...l, ...patch } : l)) : old,
+      );
+      qc.invalidateQueries({ queryKey: ["crm-leads"] });
+      qc.invalidateQueries({ queryKey: ["leads"] });
+      toast.success("Dados do lead salvos");
+    });
+  }
+
+  function logOutcome(o: Outcome) {
+    return comTrava(() => registrarDesfecho(o));
+  }
+
+  async function registrarDesfecho(o: Outcome) {
     if (!lead) return;
     const f = fieldsRef.current;
     const { data: u } = await supabase.auth.getUser();
-    if (!u.user) return;
+    if (!u.user) { toast.error("Sessão expirada. Entre de novo."); return; }
     const durationSeconds = Math.max(1, Math.floor((Date.now() - startedAt.current) / 1000));
 
     const meta = OUTCOMES.find((x) => x.key === o)!;
@@ -384,14 +469,24 @@ function Cockpit() {
       cadencia_status: statusCadencia,
     };
     if (f.nomePonte) leadUpdate.nome_ponte = f.nomePonte;
+    // Esta ligação cumpre o retorno/follow-up que já venceu. Só fica gravado
+    // o que aponta para o futuro; o resto é limpo. Antes o follow-up vencido
+    // vinha pré-preenchido no campo, era regravado a cada desfecho e o lead
+    // voltava para o topo da fila para sempre.
+    const futuro = (v: string) => !!v && new Date(v).getTime() > Date.now();
     if ((o === "callback" || o === "meeting_scheduled") && f.returnAt) {
       leadUpdate.retorno_agendado_em = new Date(f.returnAt).toISOString();
       if (o === "meeting_scheduled") leadUpdate.meeting_at = new Date(f.returnAt).toISOString();
+    } else if (lead.retorno_agendado_em && !futuro(lead.retorno_agendado_em as string)) {
+      leadUpdate.retorno_agendado_em = null;
     }
     if (f.nomeDecisor) leadUpdate.proprietario = f.nomeDecisor;
-    if (f.followupAt) {
+    if (futuro(f.followupAt)) {
       leadUpdate.followup_at = new Date(f.followupAt).toISOString();
-      if (f.followupNotes) leadUpdate.followup_notes = f.followupNotes;
+      leadUpdate.followup_notes = f.followupNotes || null;
+    } else if (lead.followup_at) {
+      leadUpdate.followup_at = null;
+      leadUpdate.followup_notes = null;
     }
     const { error: uErr } = await supabase.from("leads").update(leadUpdate as any).eq("id", lead.id);
     if (uErr) return toast.error(uErr.message);
@@ -721,6 +816,21 @@ function Cockpit() {
                   <Label>Observações da ligação</Label>
                   <Textarea placeholder="Contexto, objeção, próximos passos…" className="min-h-20 rounded-xl" value={callNotes} onChange={(e) => setCallNotes(e.target.value)} />
                 </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[11px] text-muted-foreground">
+                    Salva ponte, decisor, retorno, follow-up e observações no lead, sem registrar ligação.
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="rounded-2xl"
+                    disabled={saving}
+                    onClick={(e) => { e.currentTarget.blur(); salvarDados(); }}
+                  >
+                    {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
+                    Salvar dados
+                  </Button>
+                </div>
               </div>
 
               <div className="mt-4 h-1 overflow-hidden rounded-full bg-secondary">
@@ -788,7 +898,9 @@ function Cockpit() {
                 {OUTCOMES.map((o) => (
                   <Button
                     key={o.key}
-                    onClick={() => logOutcome(o.key)}
+                    disabled={saving}
+                    // Tira o foco: senão Enter/espaço "clica" de novo no próximo lead.
+                    onClick={(e) => { e.currentTarget.blur(); logOutcome(o.key); }}
                     className={`h-12 justify-between rounded-2xl text-left ${o.key === "meeting_scheduled" ? "bg-primary text-primary-foreground shadow-[var(--shadow-elegant)]" : "bg-white/70 text-foreground hover:bg-white"}`}
                   >
                     <span className="flex items-center gap-3">
