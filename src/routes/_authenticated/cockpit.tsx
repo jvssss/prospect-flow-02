@@ -668,16 +668,52 @@ function Cockpit() {
                 </div>
               </div>
 
-              <div className="mt-6 grid gap-3 sm:grid-cols-2">
-                {lead.telefone_1 && (
-                  <a href={`tel:${lead.telefone_1}`} className="flex items-center gap-3 rounded-2xl border border-border bg-secondary px-4 py-3 hover:bg-accent">
-                    <Phone className="h-4 w-4 text-primary" />
-                    <div>
-                      <p className="text-xs uppercase text-muted-foreground">Telefone 1</p>
-                      <p className="font-semibold">{formatPhoneBR(lead.telefone_1)}</p>
+              {(() => {
+                // Um número por origem. Lead antigo, sem origem gravada, cai em
+                // "Telefone" para não sumir da tela.
+                const receita = (lead as any).telefone_receita as string | null;
+                const google = (lead as any).telefone_google as string | null;
+                const semOrigem = !receita && !google ? (lead.telefone_1 as string | null) : null;
+                const linhas: { rotulo: string; fonte: string; tel: string | null; vazio: string }[] = semOrigem
+                  ? [{ rotulo: "Telefone", fonte: "origem não registrada", tel: semOrigem, vazio: "" }]
+                  : [
+                      { rotulo: "Receita Federal", fonte: "cadastro do CNPJ", tel: receita, vazio: "Sem telefone na Receita" },
+                      { rotulo: "Google Maps", fonte: "via Apify", tel: google, vazio: "Ainda não buscado no Maps" },
+                    ];
+                return (
+                  <div className="mt-6 rounded-2xl border border-border bg-background p-4">
+                    <div className="flex items-center gap-2 text-[11px] font-medium uppercase tracking-widest text-muted-foreground">
+                      <Phone className="h-3.5 w-3.5" /> Telefones por origem
                     </div>
-                  </a>
-                )}
+                    <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                      {linhas.map((l) =>
+                        l.tel ? (
+                          <a key={l.rotulo} href={`tel:${l.tel}`} className="flex items-center gap-3 rounded-xl border border-border bg-secondary px-3 py-2 hover:bg-accent">
+                            <Phone className="h-4 w-4 shrink-0 text-primary" />
+                            <div className="min-w-0">
+                              <p className="text-[11px] uppercase text-muted-foreground">{l.rotulo} · {l.fonte}</p>
+                              <p className="font-semibold tabular-nums">{formatPhoneBR(l.tel)}</p>
+                            </div>
+                          </a>
+                        ) : (
+                          <div key={l.rotulo} className="flex items-center gap-3 rounded-xl border border-dashed border-border px-3 py-2">
+                            <PhoneOff className="h-4 w-4 shrink-0 text-muted-foreground" />
+                            <div className="min-w-0">
+                              <p className="text-[11px] uppercase text-muted-foreground">{l.rotulo} · {l.fonte}</p>
+                              <p className="text-sm italic text-muted-foreground">{l.vazio}</p>
+                            </div>
+                          </div>
+                        ),
+                      )}
+                    </div>
+                    {receita && google && receita.replace(/\D/g, "") !== google.replace(/\D/g, "") && (
+                      <p className="mt-2 text-[11px] text-muted-foreground">Números diferentes: se um não atender, tente o outro.</p>
+                    )}
+                  </div>
+                );
+              })()}
+
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
                 {lead.telefone_2 && (
                   <a href={`tel:${lead.telefone_2}`} className="flex items-center gap-3 rounded-2xl border border-border bg-secondary px-4 py-3 hover:bg-accent">
                     <Phone className="h-4 w-4 text-primary" />

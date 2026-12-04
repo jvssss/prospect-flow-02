@@ -18,7 +18,7 @@ const corpoJob = z.object({
 export const criarJob = protegido(
   async (c) => {
     const b = await lerCorpo(c.request, corpoJob);
-    const r = await iniciarJob(c.db, c.userId, { cidade: b.cidade, nicho: b.nicho, maximo: b.maximo });
+    const r = await iniciarJob(c.db, c.userId, { cidade: b.cidade, nicho: b.nicho, maximo: b.maximo }, c.origin);
     return ok(r, { proximo_passo: `GET /enrichment/jobs/${r.job_id} até status "done" (ou deixe a rotina /cron/enrich fazer).` }, 202);
   },
   { limitePorMinuto: 20 },

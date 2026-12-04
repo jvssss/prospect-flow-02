@@ -36,3 +36,6 @@ _dados-rfb/
 
 # Vercel
 .vercel
+
+.vercel
+.env*

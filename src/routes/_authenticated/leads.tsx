@@ -336,6 +336,12 @@ function LeadFetchButton({ onDone }: { onDone: () => void }) {
     }
   }
 
+  function avisarResumo(r: { cidade: string; uf: string; criados: number; ja_existiam: number; sem_telefone: number; complemento: string }) {
+    toast.success(`${r.cidade} - ${r.uf}: ${r.criados} leads novos da Receita (${r.ja_existiam} já estavam na base).`);
+    if (r.complemento === "rodando") toast.message(`${r.sem_telefone} sem telefone: buscando no Google Maps para completar...`);
+    if (r.complemento === "sem_token") toast.message(`${r.sem_telefone} ficaram sem telefone (APIFY_TOKEN não configurado).`);
+  }
+
   async function submit() {
     const hasCity = city.trim().length > 0;
     reset();
@@ -343,7 +349,15 @@ function LeadFetchButton({ onDone }: { onDone: () => void }) {
       reset();
       try {
         const res = await start({ data: { city, niche, maxResults } });
-        setJobId(res.jobId); setStatus("running"); setProgress(5); setPhase("maps");
+        if (res.resumo) avisarResumo(res.resumo);
+        if (res.status === "done") {
+          // Tudo veio da Receita e não sobrou telefone para completar.
+          setCreated(res.resumo?.criados ?? 0); setProgress(100); setPhase("done");
+          onDone();
+          return;
+        }
+        setJobId(res.jobId); setStatus("running"); setProgress(res.modo === "rfb" ? 50 : 5);
+        setPhase(res.modo === "rfb" ? "cnpj" : "maps");
       } catch (e: any) {
         toast.error(e?.message ?? "Falha ao iniciar");
         setPhase("idle");
@@ -364,7 +378,18 @@ function LeadFetchButton({ onDone }: { onDone: () => void }) {
         setStatus(j.status);
         setProgress(j.progress ?? 0);
         if ((j.progress ?? 0) > 30) setPhase("cnpj");
-        if (j.status === "done") {
+        if (j.status === "done" && j.modo === "rfb") {
+          // Leads da Receita já chegam com CNPJ e sócios: não precisa do backfill.
+          setCreated(j.leads_created ?? 0);
+          const r = j.resumo;
+          if (r?.complemento === "feito") {
+            toast.success(`Telefone completado pelo Google Maps em ${r.completados ?? 0} leads. Ainda sem telefone: ${r.sem_telefone}.`);
+          } else if (r?.complemento === "falhou") {
+            toast.error("O Google Maps falhou; os leads da Receita foram importados, só o telefone ficou faltando.");
+          }
+          onDone();
+          setPhase("done");
+        } else if (j.status === "done") {
           setCreated(j.leads_created ?? 0);
           setRejectedCategory(j.rejected_category ?? 0);
           if ((j.rejected_category ?? 0) > 0) {
@@ -392,8 +417,8 @@ function LeadFetchButton({ onDone }: { onDone: () => void }) {
   const busy = phase !== "idle" && phase !== "done";
 
   const phaseLabel =
-    phase === "maps" ? "Buscando no Google Maps..." :
-    phase === "cnpj" ? "Cruzando com Receita (CNPJá)..." :
+    phase === "maps" ? "Cidade fora da base da Receita: buscando no Google Maps..." :
+    phase === "cnpj" ? "Completando telefones pelo Google Maps..." :
     phase === "backfill" ? `Completando proprietários da base${batchNum > 0 ? ` (lote ${batchNum})` : ""}...` :
     phase === "done" ? "Concluído" : "";
 
@@ -421,7 +446,7 @@ function LeadFetchButton({ onDone }: { onDone: () => void }) {
         <DialogHeader>
           <DialogTitle>Buscar leads</DialogTitle>
           <p className="text-xs text-muted-foreground">
-            Um clique só: Google Maps encontra quem está operando → CNPJá cruza para trazer proprietário, QSA e capital → completa a base antiga automaticamente no final.
+            As autoescolas ativas da cidade saem da base da Receita, já com CNPJ, sócios e dono. O Google Maps só entra para completar o telefone de quem está sem. Use "Cidade - UF" quando o nome existir em mais de um estado.
           </p>
         </DialogHeader>
 
@@ -433,7 +458,7 @@ function LeadFetchButton({ onDone }: { onDone: () => void }) {
             </div>
             <div>
               <Label>Cidade <span className="text-[10px] font-normal text-muted-foreground">(opcional)</span></Label>
-              <Input className="rounded-xl" value={city} onChange={(e) => setCity(e.target.value)} placeholder="São Paulo" disabled={busy} />
+              <Input className="rounded-xl" value={city} onChange={(e) => setCity(e.target.value)} placeholder="Goiânia - GO" disabled={busy} />
             </div>
           </div>
           <div>

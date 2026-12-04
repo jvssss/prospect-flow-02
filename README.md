@@ -139,7 +139,20 @@ Quero uma UI/UX clean fundo branco cores azuis cantos arredondados
 
 ## Deploy
 
-- **Hospedagem:** Vercel, com deploy automático a cada push no `main`.
-- **Banco e login:** Supabase (projeto `vmnaatcwginshkpedwoc`), login por e-mail e senha.
+- **Hospedagem:** Vercel, projeto `prospect-flow-02` no time `vinicius-c80d` (https://prospect-flow-02.vercel.app). O projeto não está ligado ao GitHub: cada deploy é `vercel deploy --prod`.
+- **Banco e login:** Supabase (projeto `zhoscxlnbnkqvnfmpcsk`, o mesmo do atlas-clone), login por e-mail e senha.
 - **Variáveis:** veja `.env.example`. Os valores secretos ficam só no painel da Vercel.
 - **Rodar local:** `npm install` e depois `npm run dev`.
+
+## Busca de leads (como funciona hoje)
+
+A base da Receita manda; o Google Maps só completa telefone.
+
+1. **Base da Receita primeiro.** "Buscar leads" com uma cidade lê `public/rfb/<UF>.json` e grava como lead as autoescolas **ativas** da cidade que você ainda não tem, já com CNPJ, razão social, sócios e dono (`source = 'rfb'`). Sem custo.
+2. **Apify só para telefone.** Se algum lead da cidade continua sem telefone, o Google Maps (Apify) roda na cidade e cada place é cruzado com a Receita pelo mesmo matcher da verificação de QSA. Quando acha o par, grava telefone, link do Maps, site e avaliação naquele lead. O Maps **não cria lead novo**.
+3. **Cidade fora da base** (ou nicho que não é autoescola): cai na busca completa pelo Maps, como antes.
+4. **Nome repetido em vários estados** ("Santa Helena"): a busca pede a UF. Escreva `Cidade - UF`.
+
+Código: `src/lib/enrichment/rfb-primeiro.server.ts` (regra) e `src/lib/enrichment/apify.server.ts` (job), usados pela tela de Leads e pela API v1. O job grava `modo` (`rfb` ou `apify`) e `resumo` em `enrichment_jobs`.
+
+**Carga completa da base:** `node scripts/import-rfb-leads.mjs <user_id> [UF,...]` importa todas as ativas de uma vez, sem duplicar. Para desfazer: `delete from public.leads where source = 'rfb';`

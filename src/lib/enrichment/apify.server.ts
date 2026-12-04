@@ -1,8 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Db } from "@/lib/api/auth.server";
 import { erros } from "@/lib/api/errors";
-import { processarPendentes, type ResumoLote } from "@/lib/qsa/pipeline.server";
+import { baseLocalPara, processarPendentes, type ResumoLote } from "@/lib/qsa/pipeline.server";
 import { normalizarUf, separarCidadeUf } from "@/lib/uf";
+import { completarTelefones, importarDaBase, leadsSemTelefone, localizarCidade } from "./rfb-primeiro.server";
 
 const ACTOR = "compass~crawler-google-places";
 
@@ -23,13 +24,57 @@ async function apify<T>(url: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+async function iniciarRunMaps(nicho: string, local: string, maximo: number): Promise<Run> {
+  const { data } = await apify<{ data: Run }>(`https://api.apify.com/v2/acts/${ACTOR}/runs?token=${token()}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      searchStringsArray: [nicho],
+      locationQuery: `${local}, Brasil`,
+      maxCrawledPlacesPerSearch: maximo,
+      language: "pt-BR",
+      countryCode: "br",
+    }),
+  });
+  return data;
+}
+
+export type ResumoRfb = {
+  cidade: string;
+  uf: string;
+  criados: number;
+  ja_existiam: number;
+  inativas: number;
+  sem_telefone: number;
+  /** O que aconteceu com o complemento de telefone pelo Apify. */
+  complemento: "rodando" | "desnecessario" | "sem_token" | "feito" | "falhou";
+  completados?: number;
+  places_sem_par?: number;
+};
+
+export type InicioJob = {
+  job_id: string;
+  modo: "rfb" | "apify";
+  apify_run_id: string | null;
+  status: "running" | "done";
+  resumo?: ResumoRfb;
+};
+
+/**
+ * "Buscar leads" numa cidade. A base da Receita manda: as autoescolas ativas da
+ * cidade viram leads na hora. O Apify só roda se sobrar lead sem telefone, e só
+ * para completar esse telefone. Cidade fora da base (ou nicho que não é
+ * autoescola) cai na busca completa pelo Maps, como antes.
+ */
 export async function iniciarJob(
   db: Db,
   userId: string,
   entrada: { cidade: string; nicho: string; maximo?: number },
-) {
-  const t = token();
+  origem: string,
+): Promise<InicioJob> {
   const sb = db as unknown as SupabaseClient;
+  const maximo = entrada.maximo ?? 40;
+  const nichoAutoescola = /autoescola|auto\s*escola|cfc|driving/i.test(entrada.nicho);
 
   // Jobs parados há mais de 10 min não podem bloquear novos.
   await sb
@@ -39,27 +84,51 @@ export async function iniciarJob(
     .in("status", ["queued", "running"])
     .lt("updated_at", new Date(Date.now() - 10 * 60_000).toISOString());
 
+  const alvo = nichoAutoescola ? await localizarCidade(baseLocalPara(origem), entrada.cidade) : { ausente: true as const };
+  if ("ambigua" in alvo) {
+    throw erros.invalido(
+      `Existe "${entrada.cidade}" em ${alvo.ambigua.join(", ")}. Informe a UF, por exemplo "${entrada.cidade} - ${alvo.ambigua[0]}".`,
+    );
+  }
+  const modo = "ok" in alvo ? "rfb" : "apify";
+  if (modo === "apify") token(); // busca completa sem token não tem como rodar
+
   const { data: job, error } = await sb
     .from("enrichment_jobs")
-    .insert({ user_id: userId, city: entrada.cidade, niche: entrada.nicho, status: "queued", progress: 0 })
+    .insert({ user_id: userId, city: entrada.cidade, niche: entrada.nicho, status: "queued", progress: 0, modo })
     .select("id")
     .single();
   if (error || !job) throw new Error(error?.message ?? "Falha ao criar o job.");
 
   try {
-    const { data } = await apify<{ data: Run }>(`https://api.apify.com/v2/acts/${ACTOR}/runs?token=${t}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        searchStringsArray: [entrada.nicho],
-        locationQuery: `${entrada.cidade}, Brasil`,
-        maxCrawledPlacesPerSearch: entrada.maximo ?? 40,
-        language: "pt-BR",
-        countryCode: "br",
-      }),
-    });
-    await sb.from("enrichment_jobs").update({ status: "running", apify_run_id: data.id, progress: 10 }).eq("id", job.id);
-    return { job_id: job.id as string, apify_run_id: data.id };
+    if (!("ok" in alvo)) {
+      const run = await iniciarRunMaps(entrada.nicho, entrada.cidade, maximo);
+      await sb.from("enrichment_jobs").update({ status: "running", apify_run_id: run.id, progress: 10 }).eq("id", job.id);
+      return { job_id: job.id as string, modo, apify_run_id: run.id, status: "running" };
+    }
+
+    const { cidade, uf } = alvo.ok;
+    const importados = await importarDaBase(sb, userId, job.id as string, alvo.ok);
+    const semTelefone = await leadsSemTelefone(sb, userId, [cidade, separarCidadeUf(entrada.cidade).cidade], uf);
+    const resumo: ResumoRfb = { cidade, uf, ...importados, sem_telefone: semTelefone.length, complemento: "desnecessario" };
+
+    if (semTelefone.length && process.env.APIFY_TOKEN) {
+      // Pede places suficientes para cobrir quem está sem telefone, com folga para homônimos.
+      const run = await iniciarRunMaps(entrada.nicho, `${cidade}, ${uf}`, Math.min(200, Math.max(maximo, semTelefone.length * 2)));
+      resumo.complemento = "rodando";
+      await sb
+        .from("enrichment_jobs")
+        .update({ status: "running", apify_run_id: run.id, progress: 50, leads_created: importados.criados, resumo })
+        .eq("id", job.id);
+      return { job_id: job.id as string, modo, apify_run_id: run.id, status: "running", resumo };
+    }
+
+    if (semTelefone.length) resumo.complemento = "sem_token";
+    await sb
+      .from("enrichment_jobs")
+      .update({ status: "done", progress: 100, leads_created: importados.criados, resumo })
+      .eq("id", job.id);
+    return { job_id: job.id as string, modo, apify_run_id: null, status: "done", resumo };
   } catch (e) {
     await sb.from("enrichment_jobs").update({ status: "failed", error: String((e as Error).message) }).eq("id", job.id);
     throw e;
@@ -86,6 +155,8 @@ const EH_AUTOESCOLA = (p: any) => {
 export type ResultadoSync = {
   status: "queued" | "running" | "done" | "failed";
   progresso: number;
+  modo?: "rfb" | "apify";
+  resumo?: ResumoRfb | null;
   leads_criados?: number;
   duplicados?: number;
   rejeitados_categoria?: number;
@@ -105,9 +176,13 @@ export async function sincronizarJob(db: Db, userId: string, jobId: string, orig
   if (error) throw new Error(error.message);
   if (!job) throw erros.naoEncontrado("Job");
 
-  if (job.status === "done") return { status: "done", progresso: 100, leads_criados: job.leads_created };
-  if (job.status === "failed") return { status: "failed", progresso: job.progress ?? 0, erro: job.error };
-  if (!job.apify_run_id) return { status: job.status, progresso: job.progress ?? 0 };
+  const modo = (job.modo ?? "apify") as "rfb" | "apify";
+  const resumo = (job.resumo ?? null) as ResumoRfb | null;
+  const base = { modo, resumo };
+
+  if (job.status === "done") return { ...base, status: "done", progresso: 100, leads_criados: job.leads_created };
+  if (job.status === "failed") return { ...base, status: "failed", progresso: job.progress ?? 0, erro: job.error };
+  if (!job.apify_run_id) return { ...base, status: job.status, progresso: job.progress ?? 0 };
 
   const t = token();
   const { data: run } = await apify<{ data: Run }>(`https://api.apify.com/v2/actor-runs/${job.apify_run_id}?token=${t}`);
@@ -115,11 +190,17 @@ export async function sincronizarJob(db: Db, userId: string, jobId: string, orig
   if (run.status === "RUNNING" || run.status === "READY") {
     const progresso = Math.min(80, (job.progress ?? 10) + 5);
     await sb.from("enrichment_jobs").update({ progress: progresso }).eq("id", job.id);
-    return { status: "running", progresso };
+    return { ...base, status: "running", progresso };
   }
   if (run.status !== "SUCCEEDED") {
+    if (modo === "rfb" && resumo) {
+      // Os leads da Receita já estão gravados: o job termina, só o telefone fica faltando.
+      const r = { ...resumo, complemento: "falhou" as const };
+      await sb.from("enrichment_jobs").update({ status: "done", progress: 100, resumo: r, error: `Apify ${run.status}` }).eq("id", job.id);
+      return { modo, resumo: r, status: "done", progresso: 100, leads_criados: job.leads_created };
+    }
     await sb.from("enrichment_jobs").update({ status: "failed", error: `Apify ${run.status}` }).eq("id", job.id);
-    return { status: "failed", progresso: job.progress ?? 0, erro: `Apify ${run.status}` };
+    return { ...base, status: "failed", progresso: job.progress ?? 0, erro: `Apify ${run.status}` };
   }
 
   // Trava otimista: dois pollers simultâneos não podem ingerir o mesmo run duas vezes.
@@ -145,6 +226,15 @@ export async function sincronizarJob(db: Db, userId: string, jobId: string, orig
   const nicheAutoescola = /autoescola|auto\s*escola|cfc|driving/i.test(job.niche ?? "");
   const filtrados = nicheAutoescola ? abertos.filter(EH_AUTOESCOLA) : abertos;
 
+  if (modo === "rfb" && resumo) {
+    // Complemento: o Maps só preenche telefone de lead da Receita que está sem. Não cria lead.
+    const semTelefone = await leadsSemTelefone(sb, userId, [resumo.cidade, cidadeAlvo], resumo.uf);
+    const c = await completarTelefones(sb, baseLocalPara(origem), resumo, semTelefone, filtrados);
+    const r: ResumoRfb = { ...resumo, complemento: "feito", ...c, sem_telefone: semTelefone.length - c.completados };
+    await sb.from("enrichment_jobs").update({ status: "done", progress: 100, resumo: r }).eq("id", job.id);
+    return { modo, resumo: r, status: "done", progresso: 100, leads_criados: job.leads_created };
+  }
+
   const linhas = filtrados
     .map((p) => ({
       user_id: userId,
@@ -154,6 +244,7 @@ export async function sincronizarJob(db: Db, userId: string, jobId: string, orig
       pipeline_stage: "activate",
       nome_fantasia: p.title ?? p.name ?? null,
       telefone_1: p.phone ?? p.phoneUnformatted ?? null,
+      telefone_google: p.phone ?? p.phoneUnformatted ?? null,
       endereco: p.address ?? null,
       bairro: p.neighborhood ?? null,
       cidade: p.city ?? cidadeAlvo,

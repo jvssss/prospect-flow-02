@@ -3,6 +3,9 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { matchAutoescola, normCidade, toCnpjaShape, type RfbEstab, type RfbSocio } from "@/lib/rfb-match";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { getRequest } from "@tanstack/react-start/server";
+import type { Db } from "@/lib/api/auth.server";
+import { iniciarJob, sincronizarJob } from "@/lib/enrichment/apify.server";
 
 // =====================================================================
 // CNPJ enrichment
@@ -777,7 +780,7 @@ function mergeCnpjaOntoRow<T extends Record<string, any>>(row: T, detail: any): 
 
 export const enrichLeadCnpj = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) => z.object({ leadId: z.string().uuid() }).parse(input))
+  .validator((input: unknown) => z.object({ leadId: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
     const { data: lead, error } = await supabase
@@ -802,40 +805,17 @@ export const enrichLeadCnpj = createServerFn({ method: "POST" })
     return { ok: true, mapped };
   });
 
-// ---------- Apify Google Maps scraping ----------
+// ---------- Buscar leads: base da Receita primeiro, Apify só completa telefone ----------
+// A regra mora em src/lib/enrichment/apify.server.ts, a mesma que a API v1 usa.
+// Estas duas funções só adaptam o formato para a tela de Leads.
 
-const APIFY_ACTOR = "compass~crawler-google-places";
-
-async function apifyStartRun(input: unknown) {
-  const token = process.env.APIFY_TOKEN;
-  if (!token) throw new Error("APIFY_TOKEN não configurado");
-  const res = await fetch(
-    `https://api.apify.com/v2/acts/${APIFY_ACTOR}/runs?token=${token}`,
-    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) },
-  );
-  if (!res.ok) throw new Error(`Apify start failed: ${res.status} ${await res.text()}`);
-  return (await res.json()).data as { id: string; status: string; defaultDatasetId: string };
-}
-
-async function apifyGetRun(runId: string) {
-  const token = process.env.APIFY_TOKEN!;
-  const res = await fetch(`https://api.apify.com/v2/actor-runs/${runId}?token=${token}`);
-  if (!res.ok) throw new Error(`Apify status failed: ${res.status}`);
-  return (await res.json()).data as { id: string; status: string; defaultDatasetId: string };
-}
-
-async function apifyGetItems(datasetId: string): Promise<any[]> {
-  const token = process.env.APIFY_TOKEN!;
-  const res = await fetch(
-    `https://api.apify.com/v2/datasets/${datasetId}/items?token=${token}&clean=true&limit=500`,
-  );
-  if (!res.ok) throw new Error(`Apify dataset failed: ${res.status}`);
-  return res.json();
+function origemDaRequisicao(): string {
+  return new URL(getRequest().url).origin;
 }
 
 export const startEnrichmentJob = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z.object({
       city: z.string().min(2),
       niche: z.string().min(2),
@@ -843,155 +823,33 @@ export const startEnrichmentJob = createServerFn({ method: "POST" })
     }).parse(input),
   )
   .handler(async ({ data, context }) => {
-    const { supabase, userId } = context;
-
-    // Limpa jobs órfãos (running > 10 min sem update) do próprio usuário.
-    const staleCutoff = new Date(Date.now() - 10 * 60_000).toISOString();
-    await supabase.from("enrichment_jobs")
-      .update({ status: "failed", error: "abandoned (stale)" })
-      .eq("user_id", userId)
-      .in("status", ["queued", "running"])
-      .lt("updated_at", staleCutoff);
-
-    const { data: job, error: jerr } = await supabase.from("enrichment_jobs").insert({
-      user_id: userId, city: data.city, niche: data.niche, status: "queued", progress: 0,
-    }).select("id").single();
-    if (jerr) throw jerr;
-
-    try {
-      const run = await apifyStartRun({
-        searchStringsArray: [data.niche],
-        locationQuery: `${data.city}, Brasil`,
-        maxCrawledPlacesPerSearch: data.maxResults ?? 40,
-        language: "pt-BR",
-        countryCode: "br",
-      });
-      await supabase.from("enrichment_jobs")
-        .update({ status: "running", apify_run_id: run.id, progress: 10 })
-        .eq("id", job.id);
-      return { jobId: job.id, runId: run.id };
-    } catch (e: any) {
-      await supabase.from("enrichment_jobs")
-        .update({ status: "failed", error: String(e?.message ?? e) }).eq("id", job.id);
-      throw e;
-    }
+    const r = await iniciarJob(
+      context.supabase as unknown as Db,
+      context.userId,
+      { cidade: data.city, nicho: data.niche, maximo: data.maxResults },
+      origemDaRequisicao(),
+    );
+    return { jobId: r.job_id, runId: r.apify_run_id, status: r.status, modo: r.modo, resumo: r.resumo ?? null };
   });
 
 export const syncEnrichmentJob = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) => z.object({ jobId: z.string().uuid() }).parse(input))
+  .validator((input: unknown) => z.object({ jobId: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => {
-    const { supabase, userId } = context;
-    const { data: job, error } = await supabase
-      .from("enrichment_jobs").select("*").eq("id", data.jobId).eq("user_id", userId).maybeSingle();
-    if (error) throw error;
-    if (!job) throw new Error("Job não encontrado");
-    if (job.status === "done" || job.status === "failed") return job;
-    if (!job.apify_run_id) return job;
-
-    const run = await apifyGetRun(job.apify_run_id);
-    if (run.status === "RUNNING" || run.status === "READY") {
-      await supabase.from("enrichment_jobs").update({ progress: Math.min(80, (job.progress ?? 10) + 5) }).eq("id", job.id);
-      return { ...job, status: "running" };
-    }
-    if (run.status !== "SUCCEEDED") {
-      await supabase.from("enrichment_jobs").update({ status: "failed", error: `Apify ${run.status}` }).eq("id", job.id);
-      return { ...job, status: "failed" };
-    }
-
-    // Ingestion
-    const items = await apifyGetItems(run.defaultDatasetId);
-    // Normalização para comparar cidades ("São Paulo" == "sao paulo")
-    const norm = (s?: string | null) =>
-      (s ?? "").toString().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
-    const targetCity = norm(job.city);
-    // Filtro geográfico: só aceitar locais cuja cidade bata com a buscada.
-    // Isso evita retornar autoescolas cujo NOME contém "Santa Marina" mas ficam em outra cidade.
-    const filteredItems = items.filter((p: any) => {
-      const c = norm(p.city ?? p.address ?? "");
-      return targetCity && (c === targetCity || c.includes(targetCity));
-    });
-    // Filtro de categoria: quando o nicho é autoescola, descartar places
-    // cujo categoryName/categories/title não indiquem autoescola/CFC.
-    const nicheIsAutoescola = /autoescola|auto\s*escola|cfc|driving/i.test(job.niche ?? "");
-    const isAutoescola = (p: any) => {
-      const cats = [p.categoryName, ...(Array.isArray(p.categories) ? p.categories : [])]
-        .filter(Boolean)
-        .map((c: any) => String(c).toLowerCase());
-      const title = String(p.title ?? p.name ?? "").toLowerCase();
-      const hitCat = cats.some((c) =>
-        c.includes("driving school") ||
-        c.includes("autoescola") ||
-        c.includes("auto escola") ||
-        c.includes("auto-escola") ||
-        c.includes("centro de formação") ||
-        c.includes("centro de formacao"),
-      );
-      const hitTitle = /\bauto[\s-]*escola\b|\bcfc\b|centro de forma[cç][ãa]o/i.test(title);
-      return hitCat || hitTitle;
-    };
-    // Negócio fechado não atende telefone. O actor marca isso e o campo vinha
-    // sendo ignorado — foi assim que um lead chamado "PERMANENTEMENTE FECHADO"
-    // entrou na base e virou fila de ligação.
-    const abertos = filteredItems.filter(
-      (p: any) => !p.permanentlyClosed && !p.temporarilyClosed,
-    );
-    const rejectedByClosed = filteredItems.length - abertos.length;
-
-    const categoryFiltered = nicheIsAutoescola ? abertos.filter(isAutoescola) : abertos;
-    const rejectedByCategory = abertos.length - categoryFiltered.length;
-    const baseRows = categoryFiltered.map((p: any) => ({
-      user_id: userId,
-      source: "apify_gmaps",
-      enrichment_job_id: job.id,
-      status: "new",
-      pipeline_stage: "activate",
-      nome_fantasia: p.title ?? p.name ?? null,
-      telefone_1: p.phone ?? p.phoneUnformatted ?? null,
-      whatsapp: null,
-      endereco: p.address ?? null,
-      bairro: p.neighborhood ?? null,
-      cidade: p.city ?? job.city,
-      uf: normalizeUf(p.state) ?? p.state ?? null,
-      website: p.website ?? null,
-      google_rating: p.totalScore ?? null,
-      google_reviews: p.reviewsCount ?? null,
-      opening_hours: p.openingHours ?? null,
-      // O actor devolve o link do place e o placeId; até agora os dois eram
-      // descartados. Guardamos a URL direta quando existe e, na falta dela,
-      // montamos a canônica a partir do placeId, que é o id estável do Google.
-      google_meu_negocio:
-        p.url ??
-        (p.placeId ? `https://www.google.com/maps/place/?q=place_id:${p.placeId}` : null),
-      cnpj: null as string | null,
-    })).filter((r) => r.nome_fantasia);
-
-    // Ingest rápido: insere apenas os dados do Google Maps. O enriquecimento
-    // (CNPJá + QSA) roda depois em `enrichMissingSocios`, com concorrência,
-    // para não estourar o orçamento do Worker (~90s) durante o ingest.
-    await supabase.from("enrichment_jobs").update({ progress: 90 }).eq("id", job.id);
-
-    let created = 0;
-    if (baseRows.length) {
-      // google_meu_negocio foi criada fora do agente do Lovable e ainda não
-      // consta no types.ts gerado — mesmo cast estreito usado no resto do arquivo.
-      const { data: inserted, error: iErr } = await (supabase as unknown as SupabaseClient)
-        .from("leads").insert(baseRows).select("id");
-      if (iErr && !String(iErr.message).includes("duplicate")) throw iErr;
-      created = inserted?.length ?? baseRows.length;
-    }
-
-    await supabase.from("enrichment_jobs")
-      .update({ status: "done", progress: 100, leads_created: created }).eq("id", job.id);
-
+    const r = await sincronizarJob(context.supabase as unknown as Db, context.userId, data.jobId, origemDaRequisicao());
     return {
-      ...job,
-      status: "done",
-      leads_created: created,
-      rejected_category: rejectedByCategory,
-      rejected_closed: rejectedByClosed,
+      id: data.jobId,
+      status: r.status,
+      progress: r.progresso,
+      leads_created: r.leads_criados ?? 0,
+      rejected_category: r.rejeitados_categoria ?? 0,
+      rejected_closed: r.rejeitados_fechados ?? 0,
+      error: r.erro ?? null,
+      modo: r.modo ?? "apify",
+      resumo: r.resumo ?? null,
     };
   });
+
 
 // Enriquecer em lote leads com CNPJ e sem QSA salvo
 export const enrichMissingSocios = createServerFn({ method: "POST" })
@@ -1168,7 +1026,7 @@ export const enrichMissingSocios = createServerFn({ method: "POST" })
 // Busca proprietário/QSA para 1 lead específico sob demanda. Retorna { ok, strategy? }.
 export const enrichLeadOnDemand = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) => z.object({ leadId: z.string().uuid() }).parse(input))
+  .validator((input: unknown) => z.object({ leadId: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
     const { data: lead, error } = await supabase

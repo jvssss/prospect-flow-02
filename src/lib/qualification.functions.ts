@@ -71,7 +71,7 @@ Devolva 3 a 4 dores. Não invente números. Use PT-BR.`;
 
 export const saveQualification = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z.object({
       leadId: z.string().uuid(),
       qualification: QualificationSchema,
@@ -106,7 +106,7 @@ export const saveQualification = createServerFn({ method: "POST" })
 
 export const regenerateCloserSummary = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) => z.object({ leadId: z.string().uuid() }).parse(input))
+  .validator((input: unknown) => z.object({ leadId: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
     const { data: lead, error } = await supabase.from("leads")
@@ -121,7 +121,7 @@ export const regenerateCloserSummary = createServerFn({ method: "POST" })
 
 export const updateMeeting = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z.object({
       leadId: z.string().uuid(),
       meeting_status: z.enum(["scheduled", "held", "no_show", "rescheduled"]).optional(),
@@ -145,7 +145,7 @@ export const updateMeeting = createServerFn({ method: "POST" })
 
 export const updateLeadStage = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) =>
+  .validator((input: unknown) =>
     z.object({
       leadId: z.string().uuid(),
       pipeline_stage: z.enum(["activate", "in_contact", "scheduled", "dismissed"]),
