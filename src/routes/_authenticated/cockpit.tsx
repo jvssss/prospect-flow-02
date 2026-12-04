@@ -10,6 +10,7 @@ import { enrichLeadOnDemand } from "@/lib/enrichment.functions";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { DataHoraInput } from "@/components/data-hora-input";
 import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
@@ -828,7 +829,7 @@ function Cockpit() {
                 </div>
                 <div>
                   <Label>Agendar retorno</Label>
-                  <Input type="datetime-local" className="rounded-xl" value={returnAt} onChange={(e) => setReturnAt(e.target.value)} />
+                  <DataHoraInput className="rounded-xl" value={returnAt} onChange={setReturnAt} />
                 </div>
               </div>
 
@@ -842,7 +843,7 @@ function Cockpit() {
                   <div className="rounded-2xl border border-primary/30 bg-primary/5 p-3">
                     <Label className="text-primary">Follow-up combinado com {nomeDecisor}</Label>
                     <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                      <Input type="datetime-local" className="rounded-xl" value={followupAt} onChange={(e) => setFollowupAt(e.target.value)} />
+                      <DataHoraInput className="rounded-xl" value={followupAt} onChange={setFollowupAt} />
                       <Input placeholder="Motivo (ex: enviar proposta)" className="rounded-xl" value={followupNotes} onChange={(e) => setFollowupNotes(e.target.value)} />
                     </div>
                     <p className="mt-1 text-[11px] text-muted-foreground">Aparece no CRM SDR do lead.</p>

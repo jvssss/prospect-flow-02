@@ -5,6 +5,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { DataHoraInput } from "@/components/data-hora-input";
 import { Textarea } from "@/components/ui/textarea";
 import { ArrowLeft, ArrowRight, Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -157,7 +158,7 @@ function QualifyWizard() {
             <div className="mt-8 grid max-w-xl gap-4">
               <div>
                 <label className="mb-1 block text-sm font-medium">Data e hora</label>
-                <Input type="datetime-local" value={meetingAt} onChange={(e) => setMeetingAt(e.target.value)} className="h-12 rounded-2xl" />
+                <DataHoraInput value={meetingAt} onChange={setMeetingAt} className="h-12 rounded-2xl" />
               </div>
               <div>
                 <label className="mb-1 block text-sm font-medium">Link da reunião</label>
