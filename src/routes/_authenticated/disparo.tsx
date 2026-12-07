@@ -245,7 +245,7 @@ function DisparoPage() {
           <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-primary">
             Cadência
           </div>
-          <h1 className="mt-1 text-4xl tracking-tight md:text-5xl">Controle de Disparo</h1>
+          <h1 className="mt-1 text-2xl tracking-tight md:text-3xl">Controle de Disparo</h1>
           <p className="mt-1 text-muted-foreground">
             {resumo.acionaveis} leads pedindo ação · {resumo.comZap} com WhatsApp
           </p>
@@ -497,16 +497,16 @@ function Stat({
   value: string;
 }) {
   return (
-    <Card className="rounded-3xl border-[color:var(--border-subtle)] bg-white/70 shadow-[var(--shadow-glass)] backdrop-blur-xl">
-      <CardContent className="flex items-center gap-3 p-4">
-        <div className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-primary to-[color:var(--primary-glow)] text-primary-foreground shadow-[var(--shadow-elegant)]">
+    <Card className="rounded-2xl border-[color:var(--border-subtle)] bg-white/70 shadow-[var(--shadow-glass)] backdrop-blur-xl">
+      <CardContent className="flex items-center gap-2.5 px-3 py-2">
+        <div className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-primary to-[color:var(--primary-glow)] text-primary-foreground shadow-[var(--shadow-elegant)]">
           <Icon className="h-4 w-4" />
         </div>
         <div className="min-w-0">
           <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
             {label}
           </div>
-          <div className="text-xl font-semibold tabular-nums">{value}</div>
+          <div className="text-base font-semibold tabular-nums">{value}</div>
         </div>
       </CardContent>
     </Card>

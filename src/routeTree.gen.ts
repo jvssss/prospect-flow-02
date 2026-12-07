@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
 import { Route as AuthRouteImport } from './routes/auth'
+import { Route as AuthenticatedCidadesRouteImport } from './routes/_authenticated/cidades'
 import { Route as AuthenticatedCockpitRouteImport } from './routes/_authenticated/cockpit'
 import { Route as AuthenticatedCrmRouteImport } from './routes/_authenticated/crm'
 import { Route as AuthenticatedDemandasRouteImport } from './routes/_authenticated/demandas'
@@ -60,6 +61,11 @@ const AuthRoute = AuthRouteImport.update({
   id: '/auth',
   path: '/auth',
   getParentRoute: () => rootRouteImport,
+} as any)
+const AuthenticatedCidadesRoute = AuthenticatedCidadesRouteImport.update({
+  id: '/cidades',
+  path: '/cidades',
+  getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
 const AuthenticatedCockpitRoute = AuthenticatedCockpitRouteImport.update({
   id: '/cockpit',
@@ -240,6 +246,7 @@ const ApiV1MetricsSuggestionApplyRoute =
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
+  '/cidades': typeof AuthenticatedCidadesRoute
   '/cockpit': typeof AuthenticatedCockpitRoute
   '/crm': typeof AuthenticatedCrmRoute
   '/demandas': typeof AuthenticatedDemandasRoute
@@ -278,6 +285,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
+  '/cidades': typeof AuthenticatedCidadesRoute
   '/cockpit': typeof AuthenticatedCockpitRoute
   '/crm': typeof AuthenticatedCrmRoute
   '/demandas': typeof AuthenticatedDemandasRoute
@@ -318,6 +326,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
   '/auth': typeof AuthRoute
+  '/_authenticated/cidades': typeof AuthenticatedCidadesRoute
   '/_authenticated/cockpit': typeof AuthenticatedCockpitRoute
   '/_authenticated/crm': typeof AuthenticatedCrmRoute
   '/_authenticated/demandas': typeof AuthenticatedDemandasRoute
@@ -358,6 +367,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/auth'
+    | '/cidades'
     | '/cockpit'
     | '/crm'
     | '/demandas'
@@ -396,6 +406,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/auth'
+    | '/cidades'
     | '/cockpit'
     | '/crm'
     | '/demandas'
@@ -435,6 +446,7 @@ export interface FileRouteTypes {
     | '/'
     | '/_authenticated'
     | '/auth'
+    | '/_authenticated/cidades'
     | '/_authenticated/cockpit'
     | '/_authenticated/crm'
     | '/_authenticated/demandas'
@@ -521,6 +533,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/auth'
       preLoaderRoute: typeof AuthRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/_authenticated/cidades': {
+      id: '/_authenticated/cidades'
+      path: '/cidades'
+      fullPath: '/cidades'
+      preLoaderRoute: typeof AuthenticatedCidadesRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/cockpit': {
       id: '/_authenticated/cockpit'
@@ -764,6 +783,7 @@ declare module '@tanstack/react-router' {
 }
 
 interface AuthenticatedRouteRouteChildren {
+  AuthenticatedCidadesRoute: typeof AuthenticatedCidadesRoute
   AuthenticatedCockpitRoute: typeof AuthenticatedCockpitRoute
   AuthenticatedCrmRoute: typeof AuthenticatedCrmRoute
   AuthenticatedDemandasRoute: typeof AuthenticatedDemandasRoute
@@ -777,6 +797,7 @@ interface AuthenticatedRouteRouteChildren {
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
+  AuthenticatedCidadesRoute: AuthenticatedCidadesRoute,
   AuthenticatedCockpitRoute: AuthenticatedCockpitRoute,
   AuthenticatedCrmRoute: AuthenticatedCrmRoute,
   AuthenticatedDemandasRoute: AuthenticatedDemandasRoute,

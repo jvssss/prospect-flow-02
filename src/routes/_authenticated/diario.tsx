@@ -120,7 +120,7 @@ function DiarioPage() {
       <div className="mb-6 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 animate-fade-in sm:flex sm:flex-wrap sm:justify-between">
         <div className="min-w-0">
           <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-primary">Feedback loop</div>
-          <h1 className="mt-1 truncate text-4xl tracking-tight md:text-5xl">Diário de Bordo</h1>
+          <h1 className="mt-1 truncate text-2xl tracking-tight md:text-3xl">Diário de Bordo</h1>
           <p className="mt-1 text-muted-foreground">Seu placar diário — bora quebrar recordes.</p>
         </div>
         <StreakBadge streak={streak} />

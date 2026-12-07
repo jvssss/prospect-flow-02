@@ -3,26 +3,31 @@ import {
   Target,
   LogOut,
   Gauge,
-  ClipboardList,
   Send,
   KanbanSquare,
-  Users,
+  MapPin,
   BarChart3,
-  BookOpen,
 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useQueryClient } from "@tanstack/react-query";
 
+// Cinco itens no menu. "Leads" é aberta pelos botões da tela Cidades.
 const TABS = [
-  { to: "/cockpit", label: "Modo Foco", icon: Gauge },
-  { to: "/demandas", label: "Demandas", icon: ClipboardList },
-  { to: "/disparo", label: "Disparo", icon: Send },
-  { to: "/crm", label: "CRM", icon: KanbanSquare },
-  { to: "/leads", label: "Leads", icon: Users },
-  { to: "/goals", label: "Números", icon: BarChart3 },
-  { to: "/diario", label: "Diário", icon: BookOpen },
+  { to: "/cidades", label: "Cidades", icon: MapPin, grupo: ["/cidades", "/leads"] },
+  { to: "/cockpit", label: "Ligar", icon: Gauge, grupo: ["/cockpit"] },
+  { to: "/crm", label: "Funil", icon: KanbanSquare, grupo: ["/crm", "/sdr", "/closer", "/qualify"] },
+  { to: "/disparo", label: "Disparo", icon: Send, grupo: ["/disparo"] },
+  { to: "/demandas", label: "Resultados", icon: BarChart3, grupo: ["/demandas", "/diario", "/goals"] },
 ] as const;
+
+const RESULTADOS = [
+  { to: "/demandas", label: "Hoje" },
+  { to: "/diario", label: "Diário" },
+  { to: "/goals", label: "Números" },
+] as const;
+
+const dentro = (pathname: string, base: string) => pathname === base || pathname.startsWith(base + "/");
 
 export function TopNav({ user }: { user: { email?: string | null; user_metadata?: any } | null }) {
   const pathname = useRouterState({ select: (r) => r.location.pathname });
@@ -44,20 +49,20 @@ export function TopNav({ user }: { user: { email?: string | null; user_metadata?
   const initial = String(name).trim().charAt(0).toUpperCase();
 
   return (
-    <header className="sticky top-0 z-30 pt-4">
+    <header className="sticky top-0 z-30 pt-3">
       <div className="mx-auto grid h-16 max-w-[1500px] grid-cols-[auto_1fr_auto] items-center gap-4 px-6">
-        <Link to="/cockpit" className="flex items-center gap-2.5">
+        <Link to="/cidades" className="flex items-center gap-2.5">
           <div className="grid h-10 w-10 place-items-center rounded-2xl bg-gradient-to-br from-primary to-[color:var(--primary-glow)] text-primary-foreground shadow-[var(--shadow-elegant)]">
             <Target className="h-4 w-4" />
           </div>
-          <span className="font-display text-xl tracking-tight">
+          <span className="hidden font-display text-xl tracking-tight sm:inline">
             meta<span className="text-primary">prospect</span>
           </span>
         </Link>
 
         <nav className="mx-auto flex items-center gap-1 rounded-full border border-[color:var(--border-subtle)] bg-white/70 p-1 shadow-[var(--shadow-glass)] backdrop-blur-xl">
           {TABS.map((t) => {
-            const active = pathname === t.to || pathname.startsWith(t.to + "/");
+            const active = t.grupo.some((g) => dentro(pathname, g));
             const Icon = t.icon;
             return (
               <Link
@@ -77,14 +82,10 @@ export function TopNav({ user }: { user: { email?: string | null; user_metadata?
           })}
         </nav>
 
-        <div className="flex items-center gap-2 rounded-full border border-[color:var(--border-subtle)] bg-white/70 p-1 pl-3 shadow-[var(--shadow-glass)] backdrop-blur-xl">
-          <div className="hidden min-w-0 leading-tight sm:block">
-            <div className="max-w-[140px] truncate text-xs font-semibold">{name}</div>
-            <div className="max-w-[140px] truncate text-[10px] text-muted-foreground">
-              {user?.email}
-            </div>
-          </div>
-          <div className="grid h-9 w-9 place-items-center rounded-full bg-gradient-to-br from-primary to-[color:var(--primary-glow)] text-sm font-bold text-primary-foreground shadow-[var(--shadow-elegant)]">
+        <div className="flex items-center gap-2 rounded-full border border-[color:var(--border-subtle)] bg-white/70 p-1 shadow-[var(--shadow-glass)] backdrop-blur-xl">
+          <div
+            title={user?.email ?? name}
+            className="grid h-9 w-9 place-items-center rounded-full bg-gradient-to-br from-primary to-[color:var(--primary-glow)] text-sm font-bold text-primary-foreground shadow-[var(--shadow-elegant)]">
             {initial}
           </div>
           <button
@@ -96,6 +97,22 @@ export function TopNav({ user }: { user: { email?: string | null; user_metadata?
           </button>
         </div>
       </div>
+
+      {RESULTADOS.some((r) => dentro(pathname, r.to)) && (
+        <div className="mt-1 flex justify-center">
+          <div className="flex gap-1 rounded-full border border-[color:var(--border-subtle)] bg-white/70 p-1 backdrop-blur-xl">
+            {RESULTADOS.map((r) => (
+              <Link
+                key={r.to}
+                to={r.to}
+                className={`rounded-full px-4 py-1 text-xs font-semibold ${dentro(pathname, r.to) ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:text-foreground"}`}
+              >
+                {r.label}
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
     </header>
   );
 }

@@ -54,7 +54,7 @@ function CrmPage() {
           <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-primary">
             {board === "sdr" ? "Tela do SDR" : "Tela do Closer"}
           </div>
-          <h1 className="mt-1 text-4xl tracking-tight md:text-5xl">
+          <h1 className="mt-1 text-2xl tracking-tight md:text-3xl">
             {board === "sdr" ? "Prospecção de leads" : "Fechamento de vendas"}
           </h1>
           <p className="mt-1 text-muted-foreground">
@@ -250,16 +250,15 @@ function CloserBoard({ leads, totalLeads, onOpen, search }: { leads: any[]; tota
 function Kpi({ label, value, sub, icon: Icon, tone }: any) {
   const primary = tone === "primary";
   return (
-    <Card className={`overflow-hidden rounded-3xl border-border shadow-[var(--shadow-soft)] ${primary ? "bg-gradient-to-br from-primary to-[color:var(--primary-glow)] text-primary-foreground" : "bg-card"}`}>
-      <CardContent className="relative p-5">
-        {primary && <div className="pointer-events-none absolute -right-6 -top-6 h-24 w-24 rounded-full bg-white/10" />}
-        {primary && <div className="pointer-events-none absolute -right-10 bottom-0 h-16 w-16 rounded-full bg-white/10" />}
-        <div className={`mb-3 grid h-10 w-10 place-items-center rounded-2xl ${primary ? "bg-white/20 text-white" : "bg-primary/10 text-primary"}`}>
+    <Card title={sub} className={`rounded-2xl border-border shadow-[var(--shadow-soft)] ${primary ? "bg-gradient-to-br from-primary to-[color:var(--primary-glow)] text-primary-foreground" : "bg-card"}`}>
+      <CardContent className="flex items-center gap-2.5 px-3 py-2">
+        <div className={`grid h-8 w-8 shrink-0 place-items-center rounded-xl ${primary ? "bg-white/20 text-white" : "bg-primary/10 text-primary"}`}>
           <Icon className="h-4 w-4" />
         </div>
-        <div className={`text-[10px] font-medium uppercase tracking-widest ${primary ? "text-white/80" : "text-muted-foreground"}`}>{label}</div>
-        <div className="mt-1 text-3xl font-bold tabular-nums">{value}</div>
-        <div className={`mt-1 text-xs ${primary ? "text-white/80" : "text-muted-foreground"}`}>{sub}</div>
+        <div className="min-w-0">
+          <div className={`truncate text-[10px] font-medium uppercase tracking-widest ${primary ? "text-white/80" : "text-muted-foreground"}`}>{label}</div>
+          <div className="text-base font-semibold tabular-nums">{value}</div>
+        </div>
       </CardContent>
     </Card>
   );

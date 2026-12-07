@@ -131,7 +131,7 @@ function LeadsPage() {
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
           <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-primary">Base</div>
-          <h1 className="mt-1 text-4xl tracking-tight md:text-5xl">Leads</h1>
+          <h1 className="mt-1 text-2xl tracking-tight md:text-3xl">Leads</h1>
           <p className="mt-1 text-muted-foreground">{leads.length} leads · fila do Modo Foco</p>
         </div>
         <div className="flex flex-wrap gap-2">

@@ -590,7 +590,7 @@ function Cockpit() {
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
           <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-primary">Cockpit</div>
-          <h1 className="mt-1 text-4xl tracking-tight md:text-5xl">Modo Foco</h1>
+          <h1 className="mt-1 text-2xl tracking-tight md:text-3xl">Modo Foco</h1>
           <p className="mt-1 text-muted-foreground">{done} / {target} ligações hoje · meta: {formatBRL(nums?.monthly.revenue ?? 0)}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
